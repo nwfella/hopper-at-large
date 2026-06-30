@@ -88,7 +88,7 @@ const RIVER_LANE = [
   { row:1, dir:1, speed:0.8,  type:'log',    width:3, gap:4 },
   { row:2, dir:-1,speed:1.0,  type:'turtle', width:2, gap:3, subCycle:180, surfaceFrames:120 },
   { row:3, dir:1, speed:1.5,  type:'log',    width:2, gap:5 },
-  { row:4, dir:-1,speed:0.6,  type:'alligator',width:2, gap:5 },
+  { row:4, dir:-1,speed:0.5,  type:'alligator',width:2, gap:6, gatorCycle:150, mouthFrames:30 },
   { row:5, dir:1, speed:1.2,  type:'turtle', width:2, gap:3, subCycle:150, surfaceFrames:100 },
 ];
 
@@ -168,6 +168,7 @@ const SFX = {
   lvlComplete() { if (!ac || muted) return; const t = ac.currentTime; [523, 659, 784, 1047].forEach((f, i) => tone(f, t + i * 0.12, 0.2, 'sine', 0.1)); },
   gameOver() { if (!ac || muted) return; const t = ac.currentTime; [400, 350, 300, 200].forEach((f, i) => tone(f, t + i * 0.15, 0.4, 'sawtooth', 0.06)); },
   tick() { if (!ac || muted) return; const t = ac.currentTime; tone(880, t, 0.04, 'square', 0.04); },
+  chomp() { if (!ac || muted) return; const t = ac.currentTime; tone(150, t, 0.15, 'sawtooth', 0.1); noise(0.1, t, 0.08, 90); tone(80, t + 0.08, 0.2, 'square', 0.06); },
 };
 
 // ── INPUT ──
@@ -286,6 +287,7 @@ function initLevel(lvl) {
     const count = Math.ceil((CW + spacing) / spacing) + 1;
     let xOff = -CELL * lane.width;
     for (let i = 0; i < count; i++) {
+      const isGator = lane.type === 'alligator';
       platforms.push({
         lane: lane,
         x: xOff + Math.random() * spacing * 0.3,
@@ -295,6 +297,10 @@ function initLevel(lvl) {
         type: lane.type,
         subTimer: lane.subCycle ? Math.random() * lane.subCycle : null,
         submerged: false,
+        // Alligator-specific
+        sleeping: isGator ? Math.random() < 0.35 : false,
+        mouthOpen: false,
+        mouthTimer: isGator ? Math.floor((lane.gatorCycle || 150) * Math.random()) : null,
       });
       xOff += spacing;
     }
@@ -387,6 +393,8 @@ function killFrog(type) {
   if (type === 'splat') {
     SFX.splat();
     spawnParticles(deathPos.x, deathPos.y, 30, ['#ff4444','#44ff44','#ffaa00','#88ff88'], 4, 25);
+  } else if (type === 'bite') {
+    spawnParticles(deathPos.x, deathPos.y, 20, ['#ff2222','#ff6600','#44ff44','#ffaa00'], 5, 20);
   } else {
     SFX.splash();
     spawnParticles(deathPos.x, deathPos.y, 20, ['#4488ff','#66ccff','#fff'], 3, 30, 0.02);
@@ -499,6 +507,15 @@ function update() {
         p.subTimer = p.submerged ? p.lane.subCycle - p.lane.surfaceFrames : p.lane.surfaceFrames;
       }
     }
+
+    // Mouth cycle for alligators
+    if (p.type === 'alligator' && !p.sleeping && p.lane.gatorCycle) {
+      p.mouthTimer--;
+      if (p.mouthTimer <= 0) {
+        p.mouthOpen = !p.mouthOpen;
+        p.mouthTimer = p.mouthOpen ? p.lane.gatorCycle - p.lane.mouthFrames : p.lane.mouthFrames;
+      }
+    }
   }
 
   // Update frog riding
@@ -508,10 +525,21 @@ function update() {
     frog.px += p.dir * p.speed;
     frog.col = Math.max(0, Math.min(COLS - 1, Math.round((frog.px - CELL / 2) / CELL)));
 
-    // Check if platform submerged (turtle diving / alligator)
+    // Check if platform submerged (turtle diving)
     if (p.submerged) {
       killFrog('splash');
       return;
+    }
+
+    // Alligator mouth danger — head cell only, only when mouth open
+    if (p.type === 'alligator' && p.mouthOpen && !p.sleeping) {
+      const headCell = p.dir > 0 ? p.width - 1 : 0;
+      const frogCell = Math.floor((frog.px - p.x) / CELL);
+      if (frogCell === headCell) {
+        killFrog('bite');
+        SFX.chomp();
+        return;
+      }
     }
 
     // Check if frog is still on the platform
@@ -713,34 +741,135 @@ function draw() {
       ctx.ellipse(px + pw * (p.dir > 0 ? 0.05 : 0.95), ty + h * 0.6, 4, 3, 0, 0, Math.PI * 2);
       ctx.fill();
     } else if (p.type === 'alligator') {
-      const h = CELL * 0.4;
+      const h = CELL * 0.45;
       const ay = py + (CELL - h) / 2;
-      // Body
-      ctx.fillStyle = '#3a5a2a';
+      const headAtRight = p.dir > 0;
+      const headX = headAtRight ? px + pw - CELL : px;
+      const bodyX = headAtRight ? px : px + CELL;
+      const bodyW = CELL;
+
+      // Shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.2)';
       ctx.beginPath();
-      ctx.ellipse(px + pw / 2, ay + h / 2, pw / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.ellipse(px + pw / 2 + 2, ay + h / 2 + 2, pw / 2, h / 2 - 2, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+
+      // Tail / Body cell
+      const bg = ctx.createLinearGradient(bodyX, ay, bodyX, ay + h);
+      if (p.sleeping) {
+        bg.addColorStop(0, '#2a4a1a');
+        bg.addColorStop(1, '#1a3a0a');
+      } else {
+        bg.addColorStop(0, '#3a6a2a');
+        bg.addColorStop(1, '#2a5a1a');
+      }
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.ellipse(bodyX + bodyW / 2, ay + h / 2, bodyW / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.1)';
       ctx.lineWidth = 1;
       ctx.stroke();
-      // Scales
-      ctx.fillStyle = 'rgba(0,0,0,0.1)';
+
+      // Scales on body
+      ctx.fillStyle = 'rgba(0,0,0,0.08)';
       for (let si = 0; si < 4; si++) {
-        ctx.fillRect(px + pw * (0.1 + si * 0.2), ay + 2, 3, 3);
+        ctx.fillRect(bodyX + 3 + si * 8, ay + 3, 3, 2);
       }
-      // Eyes (red - menacing)
-      ctx.fillStyle = '#ff3333';
-      const eyeY = ay - 2;
+
+      // Head cell
+      const headBg = ctx.createRadialGradient(headX + CELL / 2, ay + h / 2, 2, headX + CELL / 2, ay + h / 2, CELL / 2);
+      if (p.sleeping) {
+        headBg.addColorStop(0, '#3a5a2a');
+        headBg.addColorStop(1, '#2a4a1a');
+      } else {
+        headBg.addColorStop(0, '#4a7a3a');
+        headBg.addColorStop(1, '#3a6a2a');
+      }
+      ctx.fillStyle = headBg;
       ctx.beginPath();
-      ctx.arc(px + pw * 0.2, eyeY, 2, 0, Math.PI * 2);
+      ctx.ellipse(headX + CELL / 2, ay + h / 2, CELL / 2, h / 2, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Snout (pointed end)
+      const snoutX = headAtRight ? headX + CELL : headX;
+      const snoutDir = headAtRight ? 1 : -1;
+      ctx.fillStyle = p.sleeping ? '#3a5a2a' : '#4a7a3a';
       ctx.beginPath();
-      ctx.arc(px + pw * 0.8, eyeY, 2, 0, Math.PI * 2);
+      ctx.moveTo(snoutX, ay + 4);
+      ctx.lineTo(snoutX + snoutDir * 8, ay + h / 2);
+      ctx.lineTo(snoutX, ay + h - 4);
+      ctx.closePath();
       ctx.fill();
-      // Teeth
-      ctx.fillStyle = '#fff';
-      for (let ti = 0; ti < 3; ti++) {
-        ctx.fillRect(px + pw * (0.2 + ti * 0.25), ay + h - 2, 2, 4);
+
+      // Eyes
+      const eyeY = ay + h * 0.35;
+      const eyeSpacing = 5;
+      if (p.sleeping) {
+        // Closed eyes — two horizontal lines
+        ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(headX + CELL / 2 - eyeSpacing - 2, eyeY);
+        ctx.lineTo(headX + CELL / 2 - eyeSpacing + 2, eyeY);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(headX + CELL / 2 + eyeSpacing - 2, eyeY);
+        ctx.lineTo(headX + CELL / 2 + eyeSpacing + 2, eyeY);
+        ctx.stroke();
+        // ZZZ
+        ctx.fillStyle = 'rgba(255,255,255,0.2)';
+        ctx.font = '10px monospace';
+        ctx.fillText('💤', headX - (headAtRight ? 4 : -CELL + 4), ay - 4);
+      } else {
+        // Awake eyes — red dots
+        ctx.fillStyle = p.mouthOpen ? '#ff2200' : '#ff4422';
+        ctx.shadowColor = '#ff0000';
+        ctx.shadowBlur = p.mouthOpen ? 4 : 2;
+        ctx.beginPath();
+        ctx.arc(headX + CELL / 2 - eyeSpacing, eyeY, 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(headX + CELL / 2 + eyeSpacing, eyeY, 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
+      // Mouth
+      const mouthY = ay + h * 0.7;
+      if (p.mouthOpen && !p.sleeping) {
+        // Open mouth — red gap with teeth
+        ctx.fillStyle = '#cc2222';
+        const mw = 12, mh = 8;
+        ctx.beginPath();
+        if (headAtRight) {
+          ctx.ellipse(snoutX - 2, mouthY, mw / 2, mh / 2, 0, 0, Math.PI * 2);
+        } else {
+          ctx.ellipse(snoutX + 2, mouthY, mw / 2, mh / 2, 0, 0, Math.PI * 2);
+        }
+        ctx.fill();
+        // Teeth — upper
+        ctx.fillStyle = '#fff';
+        const toothX = headAtRight ? snoutX - 8 : snoutX + 2;
+        for (let ti = 0; ti < 2; ti++) {
+          ctx.fillRect(toothX + ti * 5, mouthY - mh / 2, 2, 3);
+        }
+        // Teeth — lower
+        for (let ti = 0; ti < 2; ti++) {
+          ctx.fillRect(toothX + ti * 5, mouthY + mh / 2 - 3, 2, 3);
+        }
+      } else if (!p.sleeping) {
+        // Closed mouth — subtle line
+        ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+        ctx.lineWidth = 1;
+        const mx = headAtRight ? snoutX - 10 : snoutX + 10;
+        ctx.beginPath();
+        ctx.moveTo(headX + CELL / 2 + (headAtRight ? -4 : 4), mouthY);
+        ctx.lineTo(mx, mouthY);
+        ctx.stroke();
       }
     }
   }
@@ -1062,8 +1191,19 @@ function drawDeathOverlay() {
     ctx.fillStyle = 'rgba(255,0,0,0.3)';
     ctx.font = `bold ${32 + Math.random() * 6}px monospace`;
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#ff4444';
-    ctx.fillText(deathType === 'splat' ? 'SPLAT!' : 'SPLASH!', CW / 2, CH * 0.5 - 20 + Math.random() * 6);
+    if (deathType === 'splat') {
+      ctx.fillStyle = '#ff4444';
+      ctx.fillText('SPLAT!', CW / 2, CH * 0.5 - 20 + Math.random() * 6);
+    } else if (deathType === 'bite') {
+      ctx.fillStyle = '#ff2200';
+      ctx.shadowColor = '#ff0000';
+      ctx.shadowBlur = 8;
+      ctx.fillText('CHOMPED!', CW / 2, CH * 0.5 - 20 + Math.random() * 6);
+      ctx.shadowBlur = 0;
+    } else {
+      ctx.fillStyle = '#4488ff';
+      ctx.fillText('SPLASH!', CW / 2, CH * 0.5 - 20 + Math.random() * 6);
+    }
   }
 }
 
