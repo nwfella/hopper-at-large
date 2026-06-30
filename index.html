@@ -86,10 +86,10 @@ const NESTS = [
 
 const RIVER_LANE = [
   { row:1, dir:1, speed:0.8,  type:'log',    width:3, gap:4 },
-  { row:2, dir:-1,speed:1.0,  type:'turtle', width:2, gap:3, subCycle:180, surfaceFrames:120 },
+  { row:2, dir:-1,speed:0.7,  type:'turtle', width:2, gap:4, subCycle:600, surfaceFrames:540 },
   { row:3, dir:1, speed:1.5,  type:'log',    width:2, gap:5 },
   { row:4, dir:-1,speed:0.5,  type:'alligator',width:2, gap:6, gatorCycle:150, mouthFrames:30 },
-  { row:5, dir:1, speed:1.2,  type:'turtle', width:2, gap:3, subCycle:150, surfaceFrames:100 },
+  { row:5, dir:1, speed:0.9,  type:'turtle', width:2, gap:4, subCycle:540, surfaceFrames:480 },
 ];
 
 const ROAD_LANE = [
@@ -288,6 +288,7 @@ function initLevel(lvl) {
     let xOff = -CELL * lane.width;
     for (let i = 0; i < count; i++) {
       const isGator = lane.type === 'alligator';
+      const isTurtle = lane.type === 'turtle';
       platforms.push({
         lane: lane,
         x: xOff + Math.random() * spacing * 0.3,
@@ -301,6 +302,8 @@ function initLevel(lvl) {
         sleeping: isGator ? Math.random() < 0.35 : false,
         mouthOpen: false,
         mouthTimer: isGator ? Math.floor((lane.gatorCycle || 150) * Math.random()) : null,
+        // Turtle-specific
+        turtleSleeping: isTurtle ? Math.random() < 0.3 : false,
       });
       xOff += spacing;
     }
@@ -498,8 +501,8 @@ function update() {
     if (p.dir > 0 && p.x > CW + p.width * CELL) p.x = -p.width * CELL;
     if (p.dir < 0 && p.x < -p.width * CELL) p.x = CW + p.width * CELL;
 
-    // Submerge timer for turtles
-    if (p.type === 'turtle' && p.lane.subCycle) {
+    // Submerge timer for turtles (only non-sleeping)
+    if (p.type === 'turtle' && p.lane.subCycle && !p.turtleSleeping) {
       if (p.subTimer === null) p.subTimer = p.lane.subCycle;
       p.subTimer--;
       if (p.subTimer <= 0) {
@@ -710,9 +713,15 @@ function draw() {
       const ty = py + (CELL - h) / 2;
       // Shell
       const tg = ctx.createRadialGradient(px + pw / 2, ty + h / 2, 2, px + pw / 2, ty + h / 2, pw / 2);
-      tg.addColorStop(0, '#4a8a3a');
-      tg.addColorStop(0.5, '#3a7a2a');
-      tg.addColorStop(1, '#2a5a1a');
+      if (p.turtleSleeping) {
+        tg.addColorStop(0, '#3a6a2a');
+        tg.addColorStop(0.5, '#2a5a1a');
+        tg.addColorStop(1, '#1a4a0a');
+      } else {
+        tg.addColorStop(0, '#4a8a3a');
+        tg.addColorStop(0.5, '#3a7a2a');
+        tg.addColorStop(1, '#2a5a1a');
+      }
       ctx.fillStyle = tg;
       ctx.beginPath();
       ctx.ellipse(px + pw / 2, ty + h / 2, pw / 2, h / 2, 0, 0, Math.PI * 2);
@@ -729,17 +738,23 @@ function draw() {
         ctx.stroke();
       }
       // Legs
-      ctx.fillStyle = '#3a7a2a';
+      ctx.fillStyle = p.turtleSleeping ? '#2a5a1a' : '#3a7a2a';
       const legH = 4;
       ctx.fillRect(px + 3, ty + h, 4, legH);
       ctx.fillRect(px + pw - 7, ty + h, 4, legH);
       ctx.fillRect(px + 3, ty - legH, 4, legH);
       ctx.fillRect(px + pw - 7, ty - legH, 4, legH);
       // Head
-      ctx.fillStyle = '#4a8a3a';
+      ctx.fillStyle = p.turtleSleeping ? '#3a5a2a' : '#4a8a3a';
       ctx.beginPath();
       ctx.ellipse(px + pw * (p.dir > 0 ? 0.05 : 0.95), ty + h * 0.6, 4, 3, 0, 0, Math.PI * 2);
       ctx.fill();
+      // Sleeping indicator
+      if (p.turtleSleeping) {
+        ctx.fillStyle = 'rgba(255,255,255,0.15)';
+        ctx.font = '9px monospace';
+        ctx.fillText('💤', px + pw * 0.35, ty - 2);
+      }
     } else if (p.type === 'alligator') {
       const h = CELL * 0.45;
       const ay = py + (CELL - h) / 2;
