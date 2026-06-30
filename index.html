@@ -93,11 +93,11 @@ const RIVER_LANE = [
 ];
 
 const ROAD_LANE = [
-  { row:7,  dir:1, speed:2.0,  type:'car',      width:2, gap:3, color:'#dd4444' },
-  { row:8,  dir:-1,speed:1.2,  type:'truck',    width:3, gap:5, color:'#4488cc' },
-  { row:9,  dir:1, speed:3.5,  type:'racecar',  width:1, gap:2, color:'#ffaa00' },
-  { row:10, dir:-1,speed:0.9,  type:'bulldozer',width:2, gap:6, color:'#cc8844' },
-  { row:11, dir:1, speed:2.8,  type:'semi',     width:3, gap:4, color:'#66aa44' },
+  { row:7,  dir:1, speed:1.5,  type:'car',      width:2, gap:5, color:'#dd4444' },
+  { row:8,  dir:-1,speed:0.9,  type:'truck',    width:3, gap:6, color:'#4488cc' },
+  { row:9,  dir:1, speed:1.8,  type:'racecar',  width:1, gap:5, color:'#ffaa00' },
+  { row:10, dir:-1,speed:0.6,  type:'bulldozer',width:2, gap:7, color:'#cc8844' },
+  { row:11, dir:1, speed:1.6,  type:'semi',     width:3, gap:6, color:'#66aa44' },
 ];
 
 const FROG_DIRS = {
@@ -262,7 +262,7 @@ function initLevel(lvl) {
   vehicles = [];
   for (const lane of ROAD_LANE) {
     const spd = lane.speed * (1 + (level - 1) * 0.12);
-    const count = Math.ceil(COLS / (lane.width + lane.gap)) + 1;
+    const count = Math.max(2, Math.floor(CW / ((lane.width + lane.gap) * CELL)));
     let xOff = 0;
     for (let i = 0; i < count; i++) {
       vehicles.push({
@@ -274,7 +274,7 @@ function initLevel(lvl) {
         color: lane.color,
         type: lane.type,
       });
-      xOff += (lane.width + lane.gap) * CELL * (0.8 + Math.random() * 0.4);
+      xOff += (lane.width + lane.gap) * CELL + Math.random() * CELL * 0.5;
     }
   }
 
