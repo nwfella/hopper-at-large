@@ -1,0 +1,1198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1a3a1a">
+<title>Hopper at Large</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#0a1a0a;font-family:'Courier New',monospace;touch-action:manipulation;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#game-wrap{position:relative;width:100%;height:100%;display:flex;justify-content:center;align-items:center;background:#0a1a0a}
+canvas{display:block;touch-action:none;image-rendering:pixelated;image-rendering:crisp-edges;width:100%;height:100%}
+#touchControls{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:50}
+#dpad{position:absolute;bottom:clamp(8px,3vh,30px);left:50%;transform:translateX(-50%);width:clamp(150px,30vw,220px);height:clamp(150px,30vw,220px);pointer-events:auto;touch-action:none;display:grid;grid-template-columns:1fr 1fr 1fr;grid-template-rows:1fr 1fr 1fr;gap:2px}
+.dbtn{background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:rgba(255,255,255,0.5);font-size:clamp(20px,4vw,32px);display:flex;justify-content:center;align-items:center;pointer-events:auto;touch-action:none;-webkit-tap-highlight-color:transparent;user-select:none}
+.dbtn:active{background:rgba(255,200,0,0.25);border-color:rgba(255,200,0,0.5)}
+.dbtn-u{grid-column:2;grid-row:1}
+.dbtn-d{grid-column:2;grid-row:3}
+.dbtn-l{grid-column:1;grid-row:2}
+.dbtn-r{grid-column:3;grid-row:2}
+.dbtn-c{grid-column:2;grid-row:2;background:rgba(255,200,0,0.12);border-color:rgba(255,200,0,0.2);font-size:clamp(12px,2vw,16px)}
+@media (pointer:fine){#dpad{display:none}}
+#keyboardHint{display:none;position:fixed;bottom:clamp(8px,2vh,20px);left:50%;transform:translateX(-50%);padding:6px 14px;background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.1);border-radius:6px;color:rgba(255,255,255,0.3);font-size:12px;z-index:15;pointer-events:none;white-space:nowrap}
+#keyboardHint kbd{display:inline-block;padding:1px 5px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.2);border-radius:3px;font-family:'Courier New',monospace;color:#ffe066;font-size:11px}
+@media (pointer:fine){#keyboardHint{display:block}}
+#orientPrompt{position:absolute;top:0;left:0;width:100%;height:100%;display:none;flex-direction:column;justify-content:center;align-items:center;z-index:200;background:#0a1a0a;color:#fff;padding:30px;text-align:center}
+#orientPrompt .icon{font-size:60px;margin-bottom:16px;animation:rotate90 2s ease-in-out infinite}
+@keyframes rotate90{0%,100%{transform:rotate(0deg)}50%{transform:rotate(90deg)}}
+@media(orientation:landscape){#orientPrompt{display:none!important}}
+@media(orientation:portrait) and (pointer:coarse){#orientPrompt{display:flex!important}}
+</style>
+</head>
+<body>
+<div id="game-wrap">
+<canvas id="gc"></canvas>
+<div id="orientPrompt"><div class="icon">↻</div><h2 style="font-size:24px;color:#88ff88;margin-bottom:8px">Rotate Your Device</h2><p style="color:rgba(255,255,255,0.5);font-size:14px">Landscape mode for best experience</p></div>
+<div id="touchControls">
+<div id="dpad">
+<div class="dbtn dbtn-u" data-dir="up">▲</div>
+<div class="dbtn dbtn-l" data-dir="left">◀</div>
+<div class="dbtn dbtn-c">🐸</div>
+<div class="dbtn dbtn-r" data-dir="right">▶</div>
+<div class="dbtn dbtn-d" data-dir="down">▼</div>
+</div>
+</div>
+<div id="keyboardHint"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to hop · <kbd>Space</kbd> to start</div>
+</div>
+<script>
+'use strict';
+/* ============================================================
+   HOPPER AT LARGE — A faithful Frogger (1981) homage
+   MIT License — https://github.com/nwfella/hopper-at-large
+   Single-file HTML5 canvas game, zero dependencies
+   ============================================================ */
+
+// ── CONSTANTS ──
+const CELL = 48;
+const COLS = 15;
+const ROWS = 13;
+const HUD_H = 44;
+const CW = COLS * CELL;
+const CH = ROWS * CELL + HUD_H;
+const TICK_MS = 1000 / 60;
+const GAME_TOP = HUD_H;
+const START_ROW = 12;
+const START_COL = 7;
+const TIME_LIMIT = 60;
+const FROG_LIVES = 3;
+
+// Row definitions
+const ROW_NESTS   = 0;
+const ROW_RIVER   = [1,2,3,4,5];
+const ROW_MEDIAN  = 6;
+const ROW_ROAD    = [7,8,9,10,11];
+const ROW_START   = 12;
+
+const NESTS = [
+  { idx: 0, cMin: 1, cMax: 2, filled: false },
+  { idx: 1, cMin: 4, cMax: 5, filled: false },
+  { idx: 2, cMin: 7, cMax: 8, filled: false },
+  { idx: 3, cMin: 10, cMax: 11, filled: false },
+  { idx: 4, cMin: 13, cMax: 14, filled: false },
+];
+
+const RIVER_LANE = [
+  { row:1, dir:1, speed:0.8,  type:'log',    width:3, gap:4 },
+  { row:2, dir:-1,speed:1.0,  type:'turtle', width:2, gap:3, subCycle:180, surfaceFrames:120 },
+  { row:3, dir:1, speed:1.5,  type:'log',    width:2, gap:5 },
+  { row:4, dir:-1,speed:0.6,  type:'alligator',width:2, gap:5 },
+  { row:5, dir:1, speed:1.2,  type:'turtle', width:2, gap:3, subCycle:150, surfaceFrames:100 },
+];
+
+const ROAD_LANE = [
+  { row:7,  dir:1, speed:2.0,  type:'car',      width:2, gap:3, color:'#dd4444' },
+  { row:8,  dir:-1,speed:1.2,  type:'truck',    width:3, gap:5, color:'#4488cc' },
+  { row:9,  dir:1, speed:3.5,  type:'racecar',  width:1, gap:2, color:'#ffaa00' },
+  { row:10, dir:-1,speed:0.9,  type:'bulldozer',width:2, gap:6, color:'#cc8844' },
+  { row:11, dir:1, speed:2.8,  type:'semi',     width:3, gap:4, color:'#66aa44' },
+];
+
+const FROG_DIRS = {
+  up:    { dc:0, dr:-1 },
+  down:  { dc:0, dr:1 },
+  left:  { dc:-1, dr:0 },
+  right: { dc:1, dr:0 },
+};
+
+// ── CANVAS SETUP ──
+const canvas = document.getElementById('gc');
+const ctx = canvas.getContext('2d');
+let W, H, SCALE, dpr;
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const isMob = isMobile();
+  const rScale = isMob ? 0.7 : 0.85;
+  SCALE = rScale;
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = CW * dpr * SCALE;
+  canvas.height = CH * dpr * SCALE;
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.scale(dpr * SCALE, dpr * SCALE);
+}
+window.addEventListener('resize', resize);
+
+function isMobile() {
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Silk/i.test(navigator.userAgent)
+    || (navigator.maxTouchPoints > 0 && window.innerWidth < 1024);
+}
+const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+
+// ── AUDIO ──
+let ac = null, muted = false;
+function initAudio() { if (!ac) { ac = new (AudioContext || webkitAudioContext)(); } if (ac.state === 'suspended') ac.resume(); }
+function tone(freq, t, dur, type, vol) {
+  if (!ac || muted) return;
+  type = type || 'square'; vol = vol || 0.08;
+  try {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + dur + 0.01);
+  } catch(_) {}
+}
+function noise(dur, t, vol, f2) {
+  if (!ac || muted) return; vol = vol || 0.08; f2 = f2 || 200;
+  try {
+    const bs = Math.floor(ac.sampleRate * dur), buf = ac.createBuffer(1, bs, ac.sampleRate), da = buf.getChannelData(0);
+    for (let i = 0; i < bs; i++) da[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bs, 2);
+    const s = ac.createBufferSource(); s.buffer = buf;
+    const fl = ac.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.setValueAtTime(1500, t); fl.frequency.exponentialRampToValueAtTime(f2, t + dur);
+    const g = ac.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(fl); fl.connect(g); g.connect(ac.destination); s.start(t); s.stop(t + dur + 0.01);
+  } catch(_) {}
+}
+const SFX = {
+  hop() { if (!ac || muted) return; const t = ac.currentTime; tone(500, t, 0.06, 'square', 0.06); tone(700, t + 0.02, 0.04, 'sine', 0.04); },
+  splat() { if (!ac || muted) return; const t = ac.currentTime; noise(0.2, t, 0.12, 80); tone(120, t, 0.15, 'sawtooth', 0.08); },
+  splash() { if (!ac || muted) return; const t = ac.currentTime; noise(0.25, t, 0.1, 100); tone(300, t, 0.12, 'sine', 0.06); tone(200, t + 0.08, 0.15, 'sine', 0.05); },
+  home() { if (!ac || muted) return; const t = ac.currentTime; tone(523, t, 0.1, 'sine', 0.1); tone(659, t + 0.08, 0.12, 'sine', 0.1); tone(784, t + 0.16, 0.15, 'sine', 0.1); },
+  bonus() { if (!ac || muted) return; const t = ac.currentTime; [880, 1100, 1320].forEach((f, i) => tone(f, t + i * 0.05, 0.1, 'sine', 0.08)); },
+  lvlComplete() { if (!ac || muted) return; const t = ac.currentTime; [523, 659, 784, 1047].forEach((f, i) => tone(f, t + i * 0.12, 0.2, 'sine', 0.1)); },
+  gameOver() { if (!ac || muted) return; const t = ac.currentTime; [400, 350, 300, 200].forEach((f, i) => tone(f, t + i * 0.15, 0.4, 'sawtooth', 0.06)); },
+  tick() { if (!ac || muted) return; const t = ac.currentTime; tone(880, t, 0.04, 'square', 0.04); },
+};
+
+// ── INPUT ──
+const keys = new Set();
+document.addEventListener('keydown', e => {
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+  keys.add(e.key); initAudio();
+});
+document.addEventListener('keyup', e => keys.delete(e.key));
+
+// D-pad touch
+document.querySelectorAll('.dbtn[data-dir]').forEach(btn => {
+  const dir = btn.dataset.dir;
+  const handler = (e) => { e.preventDefault(); initAudio(); handleHop(dir); };
+  btn.addEventListener('pointerdown', handler);
+  btn.addEventListener('touchstart', (e) => { e.preventDefault(); }, { passive: false });
+});
+
+canvas.addEventListener('pointerdown', () => initAudio());
+document.addEventListener('click', () => initAudio());
+
+// ── GAME STATE ──
+let state = 'menu'; // menu | playing | death | lvlComplete | gameOver
+let level, lives, score, highScore, timeLeft, frameCount;
+let frog, vehicles = [], platforms = [], bonusItems = [];
+let deathTimer = 0, deathType = '', deathPos = {}, lvlCompTimer = 0;
+let particles = [];
+
+// Object pool for particles
+const POOL = [];
+for (let i = 0; i < 200; i++) POOL.push({ alive: false });
+let poolCount = 0;
+
+function getParticle() {
+  for (let i = 0; i < POOL.length; i++) {
+    if (!POOL[i].alive) { poolCount++; return POOL[i]; }
+  }
+  return null;
+}
+
+function spawnParticles(x, y, n, colors, spd, life, grav) {
+  spd = spd || 3; life = life || 30; grav = grav || 0.04; colors = colors || ['#ff4444','#ffaa00','#ffe066'];
+  for (let i = 0; i < n; i++) {
+    const p = getParticle();
+    if (!p) break;
+    const a = Math.random() * Math.PI * 2, s = Math.random() * spd + 0.5;
+    p.alive = true; p.x = x; p.y = y;
+    p.vx = Math.cos(a) * s; p.vy = Math.sin(a) * s - 1.5;
+    p.life = life + Math.random() * life * 0.5; p.maxLife = p.life;
+    p.color = colors[Math.floor(Math.random() * colors.length)];
+    p.size = Math.random() * 3 + 1.5; p.grav = grav;
+  }
+}
+
+function updateParticles() {
+  for (const p of POOL) {
+    if (!p.alive) continue;
+    p.x += p.vx; p.y += p.vy; p.vy += p.grav;
+    p.life--;
+    if (p.life <= 0) { p.alive = false; poolCount--; }
+  }
+}
+
+function drawParticles() {
+  for (const p of POOL) {
+    if (!p.alive) continue;
+    const a = Math.max(0, p.life / p.maxLife);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size * a, p.size * a);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ── ENTITY HELPERS ──
+function initLevel(lvl) {
+  level = lvl;
+  timeLeft = Math.max(30, TIME_LIMIT - (level - 1) * 3);
+  frameCount = 0;
+  deathTimer = 0;
+  lvlCompTimer = 0;
+
+  // Reset nests
+  for (const n of NESTS) n.filled = false;
+
+  // Create frog
+  frog = { col: START_COL, row: START_ROW, alive: true, riding: null, dir: 0, px: 0, py: 0, onLog: false };
+  frog.px = frog.col * CELL + CELL / 2;
+  frog.py = GAME_TOP + frog.row * CELL + CELL / 2;
+
+  // Spawn vehicles
+  vehicles = [];
+  for (const lane of ROAD_LANE) {
+    const spd = lane.speed * (1 + (level - 1) * 0.12);
+    const count = Math.ceil(COLS / (lane.width + lane.gap)) + 1;
+    let xOff = 0;
+    for (let i = 0; i < count; i++) {
+      vehicles.push({
+        lane: lane,
+        x: xOff,
+        dir: lane.dir,
+        speed: spd,
+        width: lane.width,
+        color: lane.color,
+        type: lane.type,
+      });
+      xOff += (lane.width + lane.gap) * CELL * (0.8 + Math.random() * 0.4);
+    }
+  }
+
+  // Spawn platform objects (logs, turtles, alligators)
+  platforms = [];
+  for (const lane of RIVER_LANE) {
+    const spd = lane.speed * (1 + (level - 1) * 0.1);
+    const spacing = (lane.width + lane.gap) * CELL;
+    const count = Math.ceil((CW + spacing) / spacing) + 1;
+    let xOff = -CELL * lane.width;
+    for (let i = 0; i < count; i++) {
+      platforms.push({
+        lane: lane,
+        x: xOff + Math.random() * spacing * 0.3,
+        dir: lane.dir,
+        speed: spd,
+        width: lane.width,
+        type: lane.type,
+        subTimer: lane.subCycle ? Math.random() * lane.subCycle : null,
+        submerged: false,
+      });
+      xOff += spacing;
+    }
+  }
+
+  bonusItems = [];
+  frog.riding = null;
+}
+
+function getSpeedMult() {
+  return 1 + (level - 1) * 0.12;
+}
+
+// ── FROG LOGIC ──
+function handleHop(dir) {
+  if (state !== 'playing' || !frog.alive) return;
+  const d = FROG_DIRS[dir];
+  if (!d) return;
+  const nc = frog.col + d.dc;
+  const nr = frog.row + d.dr;
+  if (nc < 0 || nc >= COLS || nr < 0 || nr >= ROWS) return;
+
+  frog.col = nc;
+  frog.row = nr;
+  frog.px = nc * CELL + CELL / 2;
+  frog.py = GAME_TOP + nr * CELL + CELL / 2;
+  frog.dir = d.dc !== 0 ? (d.dc > 0 ? 1 : 3) : (d.dr < 0 ? 0 : 2);
+  frog.onLog = false;
+  frog.riding = null;
+  SFX.hop();
+
+  // Check death from vehicles
+  if (ROW_ROAD.includes(nr)) {
+    if (checkVehicleCollision(nc, nr)) {
+      killFrog('splat');
+      return;
+    }
+  }
+
+  // Check river
+  if (ROW_RIVER.includes(nr)) {
+    const plat = findPlatform(nc, nr);
+    if (!plat) {
+      killFrog('splash');
+      return;
+    }
+    frog.riding = plat;
+    frog.onLog = true;
+  }
+
+  // Check nest
+  if (nr === ROW_NESTS) {
+    const nest = NESTS.find(n => nc >= n.cMin && nc <= n.cMax && !n.filled);
+    if (nest) {
+      nest.filled = true;
+      score += 100;
+      SFX.home();
+      spawnParticles(frog.px, frog.py, 20, ['#88ff88','#44ff44','#fff','#ffe066'], 4, 25);
+      // Check if all filled
+      if (NESTS.every(n => n.filled)) {
+        state = 'lvlComplete';
+        lvlCompTimer = 90;
+        SFX.lvlComplete();
+        score += 500;
+      } else {
+        // Respawn frog
+        frog.col = START_COL;
+        frog.row = START_ROW;
+        frog.px = frog.col * CELL + CELL / 2;
+        frog.py = GAME_TOP + frog.row * CELL + CELL / 2;
+        frog.riding = null;
+        frog.onLog = false;
+      }
+    } else {
+      // Hit occupied nest or outside nest zone — bounce back? In original, hitting a filled nest bounces frog back
+      frog.col -= d.dc;
+      frog.row -= d.dr;
+      frog.px = frog.col * CELL + CELL / 2;
+      frog.py = GAME_TOP + frog.row * CELL + CELL / 2;
+    }
+  }
+}
+
+function killFrog(type) {
+  if (!frog.alive) return;
+  frog.alive = false;
+  deathType = type;
+  deathPos = { x: frog.px, y: frog.py };
+  deathTimer = 40;
+  if (type === 'splat') {
+    SFX.splat();
+    spawnParticles(deathPos.x, deathPos.y, 30, ['#ff4444','#44ff44','#ffaa00','#88ff88'], 4, 25);
+  } else {
+    SFX.splash();
+    spawnParticles(deathPos.x, deathPos.y, 20, ['#4488ff','#66ccff','#fff'], 3, 30, 0.02);
+  }
+  state = 'death';
+}
+
+function checkVehicleCollision(col, row) {
+  const cy = GAME_TOP + row * CELL;
+  const cx = col * CELL;
+  for (const v of vehicles) {
+    const vy = GAME_TOP + v.lane.row * CELL;
+    if (Math.abs(vy - cy) >= CELL) continue;
+    const vx = v.x;
+    const vw = v.width * CELL;
+    if (cx + CELL > vx && cx < vx + vw) return true;
+  }
+  return false;
+}
+
+function findPlatform(col, row) {
+  const cy = GAME_TOP + row * CELL;
+  const cx = col * CELL + CELL / 2;
+  for (const p of platforms) {
+    if (p.lane.row !== row) continue;
+    if (p.submerged) continue;
+    const py = GAME_TOP + p.lane.row * CELL;
+    if (Math.abs(py - cy) >= CELL) continue;
+    const px = p.x;
+    const pw = p.width * CELL;
+    if (cx > px && cx < px + pw) return p;
+  }
+  return null;
+}
+
+function checkAlligator(col, row) {
+  // Alligator kills frog if mouth is "open" — random-ish timer
+  return false; // handled by submerged/visible
+}
+
+// ── UPDATE ──
+function update() {
+  if (state === 'death') {
+    deathTimer--;
+    if (deathTimer <= 0) {
+      lives--;
+      if (lives <= 0) {
+        state = 'gameOver';
+        SFX.gameOver();
+        if (score > highScore) {
+          highScore = score;
+          localStorage.setItem('hopperHigh', highScore);
+        }
+        return;
+      }
+      // Respawn
+      frog.col = START_COL;
+      frog.row = START_ROW;
+      frog.px = frog.col * CELL + CELL / 2;
+      frog.py = GAME_TOP + frog.row * CELL + CELL / 2;
+      frog.alive = true;
+      frog.riding = null;
+      frog.onLog = false;
+      state = 'playing';
+    }
+    updateParticles();
+    return;
+  }
+
+  if (state === 'lvlComplete') {
+    lvlCompTimer--;
+    if (lvlCompTimer <= 0) {
+      initLevel(level + 1);
+      state = 'playing';
+    }
+    updateParticles();
+    return;
+  }
+
+  if (state !== 'playing') return;
+
+  frameCount++;
+
+  // Time
+  if (frameCount % 60 === 0) {
+    timeLeft--;
+    if (timeLeft <= 0) { killFrog('splash'); return; }
+    if (timeLeft <= 10 && timeLeft > 0) SFX.tick();
+  }
+
+  // Update vehicles
+  for (const v of vehicles) {
+    v.x += v.dir * v.speed;
+    if (v.dir > 0 && v.x > CW + v.width * CELL) v.x = -v.width * CELL;
+    if (v.dir < 0 && v.x < -v.width * CELL) v.x = CW + v.width * CELL;
+  }
+
+  // Update river platforms
+  for (const p of platforms) {
+    p.x += p.dir * p.speed;
+    if (p.dir > 0 && p.x > CW + p.width * CELL) p.x = -p.width * CELL;
+    if (p.dir < 0 && p.x < -p.width * CELL) p.x = CW + p.width * CELL;
+
+    // Submerge timer for turtles
+    if (p.type === 'turtle' && p.lane.subCycle) {
+      if (p.subTimer === null) p.subTimer = p.lane.subCycle;
+      p.subTimer--;
+      if (p.subTimer <= 0) {
+        p.submerged = !p.submerged;
+        p.subTimer = p.submerged ? p.lane.subCycle - p.lane.surfaceFrames : p.lane.surfaceFrames;
+      }
+    }
+  }
+
+  // Update frog riding
+  if (frog.alive && frog.riding) {
+    const p = frog.riding;
+    // Frog moves with platform
+    frog.px += p.dir * p.speed;
+    frog.col = Math.max(0, Math.min(COLS - 1, Math.round((frog.px - CELL / 2) / CELL)));
+
+    // Check if platform submerged (turtle diving / alligator)
+    if (p.submerged) {
+      killFrog('splash');
+      return;
+    }
+
+    // Check if frog is still on the platform
+    const plat = findPlatform(frog.col, frog.row);
+    if (!plat) {
+      killFrog('splash');
+      return;
+    }
+    frog.riding = plat;
+
+    // Check vehicle collision while riding into road (edge case)
+    // Also wrap frog x position
+    if (frog.px < -CELL) {
+      frog.col = COLS - 1;
+      frog.px = frog.col * CELL + CELL / 2;
+      // Check platform again
+      const p2 = findPlatform(frog.col, frog.row);
+      if (!p2) { killFrog('splash'); return; }
+      frog.riding = p2;
+    } else if (frog.px > CW + CELL) {
+      frog.col = 0;
+      frog.px = frog.col * CELL + CELL / 2;
+      const p2 = findPlatform(frog.col, frog.row);
+      if (!p2) { killFrog('splash'); return; }
+      frog.riding = p2;
+    }
+  }
+
+  // Check road collision for frog (if on road lanes)
+  if (frog.alive && ROW_ROAD.includes(frog.row)) {
+    if (checkVehicleCollision(frog.col, frog.row)) {
+      killFrog('splat');
+      return;
+    }
+  }
+
+  updateParticles();
+}
+
+// ── DRAW ──
+function draw() {
+  ctx.clearRect(0, 0, CW, CH);
+
+  // ── HUD ──
+  drawHUD();
+
+  // ── BACKGROUND ──
+  // Grass zones
+  ctx.fillStyle = '#2d5a2d';
+  ctx.fillRect(0, GAME_TOP, CW, CELL); // Nests row
+  ctx.fillStyle = '#2a5a2a';
+  ctx.fillRect(0, GAME_TOP + ROW_MEDIAN * CELL, CW, CELL); // Median
+  ctx.fillStyle = '#2d5a2d';
+  ctx.fillRect(0, GAME_TOP + ROW_START * CELL, CW, CELL); // Start
+
+  // Road lanes
+  for (let ri = 7; ri <= 11; ri++) {
+    const y = GAME_TOP + ri * CELL;
+    ctx.fillStyle = ri % 2 === 0 ? '#3a3a3a' : '#444444';
+    ctx.fillRect(0, y, CW, CELL);
+    // Road markings
+    ctx.strokeStyle = 'rgba(255,255,100,0.15)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([6, 14]);
+    ctx.beginPath(); ctx.moveTo(0, y + CELL / 2); ctx.lineTo(CW, y + CELL / 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // River lanes
+  for (let ri = 1; ri <= 5; ri++) {
+    const y = GAME_TOP + ri * CELL;
+    const grad = ctx.createLinearGradient(0, y, 0, y + CELL);
+    grad.addColorStop(0, '#1a3a5a');
+    grad.addColorStop(0.3, '#1e4a6e');
+    grad.addColorStop(0.7, '#1e4a6e');
+    grad.addColorStop(1, '#1a3a5a');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, y, CW, CELL);
+    // Wave lines
+    ctx.strokeStyle = 'rgba(100,200,255,0.08)';
+    ctx.lineWidth = 1;
+    for (let w = 0; w < 6; w++) {
+      const wy = y + 6 + w * 8 + Math.sin(frameCount * 0.02 + w) * 2;
+      ctx.beginPath();
+      for (let wx = 0; wx < CW; wx += 4) {
+        const wy2 = wy + Math.sin(wx * 0.03 + frameCount * 0.015 + ri) * 2;
+        wx === 0 ? ctx.moveTo(wx, wy2) : ctx.lineTo(wx, wy2);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // ── NEST INDICATORS ──
+  for (const nest of NESTS) {
+    const nx = nest.cMin * CELL;
+    const ny = GAME_TOP + ROW_NESTS * CELL;
+    if (nest.filled) {
+      // Filled nest — draw a frog silhouette
+      ctx.fillStyle = 'rgba(68,255,68,0.3)';
+      ctx.fillRect(nx + 4, ny + 4, (nest.cMax - nest.cMin + 1) * CELL - 8, CELL - 8);
+      ctx.fillStyle = '#44ff44';
+      ctx.font = `${CELL * 0.6}px monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🐸', nx * CELL + (nest.cMax - nest.cMin + 1) * CELL / 2, ny + CELL / 2);
+    } else {
+      // Empty nest — target crosshair
+      const cx = (nest.cMin + nest.cMax) / 2 * CELL + CELL / 2;
+      const cy = ny + CELL / 2;
+      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, CELL * 0.35, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - CELL * 0.25, cy); ctx.lineTo(cx + CELL * 0.25, cy);
+      ctx.moveTo(cx, cy - CELL * 0.25); ctx.lineTo(cx, cy + CELL * 0.25);
+      ctx.stroke();
+    }
+  }
+
+  // ── RIVER PLATFORMS ──
+  for (const p of platforms) {
+    if (p.submerged) continue;
+    const py = GAME_TOP + p.lane.row * CELL;
+    const px = p.x;
+    const pw = p.width * CELL;
+
+    // Platform shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.beginPath();
+    ctx.ellipse(px + pw / 2 + 2, py + CELL / 2 + 2, pw / 2, CELL / 2 - 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (p.type === 'log') {
+      const h = CELL * 0.6;
+      const ly = py + (CELL - h) / 2;
+      // Log body
+      const lg = ctx.createLinearGradient(0, ly, 0, ly + h);
+      lg.addColorStop(0, '#6b4a2a');
+      lg.addColorStop(0.3, '#8b6a3a');
+      lg.addColorStop(0.7, '#7b5a2a');
+      lg.addColorStop(1, '#5a3a1a');
+      ctx.fillStyle = lg;
+      ctx.fillRect(px, ly, pw, h);
+      ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(px, ly, pw, h);
+      // Wood grain
+      ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+      ctx.lineWidth = 1;
+      for (let wx = 0; wx < pw; wx += 12) {
+        ctx.beginPath();
+        ctx.moveTo(px + wx, ly + 2);
+        ctx.lineTo(px + wx + 5, ly + h - 2);
+        ctx.stroke();
+      }
+      // Rings
+      for (let ri = 0; ri < 3; ri++) {
+        const rx = px + pw * (0.2 + ri * 0.3);
+        ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+        ctx.beginPath();
+        ctx.ellipse(rx, ly + h / 2, 4, h / 3, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (p.type === 'turtle') {
+      const h = CELL * 0.5;
+      const ty = py + (CELL - h) / 2;
+      // Shell
+      const tg = ctx.createRadialGradient(px + pw / 2, ty + h / 2, 2, px + pw / 2, ty + h / 2, pw / 2);
+      tg.addColorStop(0, '#4a8a3a');
+      tg.addColorStop(0.5, '#3a7a2a');
+      tg.addColorStop(1, '#2a5a1a');
+      ctx.fillStyle = tg;
+      ctx.beginPath();
+      ctx.ellipse(px + pw / 2, ty + h / 2, pw / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      // Shell pattern
+      ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+      ctx.lineWidth = 0.5;
+      for (let si = 0; si < 3; si++) {
+        ctx.beginPath();
+        ctx.arc(px + pw * (0.25 + si * 0.25), ty + h / 2, pw * 0.12, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Legs
+      ctx.fillStyle = '#3a7a2a';
+      const legH = 4;
+      ctx.fillRect(px + 3, ty + h, 4, legH);
+      ctx.fillRect(px + pw - 7, ty + h, 4, legH);
+      ctx.fillRect(px + 3, ty - legH, 4, legH);
+      ctx.fillRect(px + pw - 7, ty - legH, 4, legH);
+      // Head
+      ctx.fillStyle = '#4a8a3a';
+      ctx.beginPath();
+      ctx.ellipse(px + pw * (p.dir > 0 ? 0.05 : 0.95), ty + h * 0.6, 4, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.type === 'alligator') {
+      const h = CELL * 0.4;
+      const ay = py + (CELL - h) / 2;
+      // Body
+      ctx.fillStyle = '#3a5a2a';
+      ctx.beginPath();
+      ctx.ellipse(px + pw / 2, ay + h / 2, pw / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      // Scales
+      ctx.fillStyle = 'rgba(0,0,0,0.1)';
+      for (let si = 0; si < 4; si++) {
+        ctx.fillRect(px + pw * (0.1 + si * 0.2), ay + 2, 3, 3);
+      }
+      // Eyes (red - menacing)
+      ctx.fillStyle = '#ff3333';
+      const eyeY = ay - 2;
+      ctx.beginPath();
+      ctx.arc(px + pw * 0.2, eyeY, 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(px + pw * 0.8, eyeY, 2, 0, Math.PI * 2);
+      ctx.fill();
+      // Teeth
+      ctx.fillStyle = '#fff';
+      for (let ti = 0; ti < 3; ti++) {
+        ctx.fillRect(px + pw * (0.2 + ti * 0.25), ay + h - 2, 2, 4);
+      }
+    }
+  }
+
+  // ── VEHICLES ──
+  for (const v of vehicles) {
+    const vy = GAME_TOP + v.lane.row * CELL;
+    const vx = v.x;
+    const vw = v.width * CELL;
+    const vh = CELL - 6;
+    const vyOff = 3;
+
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.fillRect(vx + 2, vy + vyOff + 2, vw, vh);
+
+    if (v.type === 'car') {
+      // Car body
+      const cg = ctx.createLinearGradient(0, vy + vyOff, 0, vy + vyOff + vh);
+      cg.addColorStop(0, v.color);
+      cg.addColorStop(1, adjustColor(v.color, -30));
+      ctx.fillStyle = cg;
+      ctx.fillRect(vx, vy + vyOff + 4, vw, vh - 8);
+      // Roof
+      ctx.fillStyle = adjustColor(v.color, -50);
+      ctx.fillRect(vx + 4, vy + vyOff, vw - 8, 8);
+      // Windows
+      ctx.fillStyle = 'rgba(180,220,255,0.5)';
+      ctx.fillRect(vx + 6, vy + vyOff + 2, vw - 12, 4);
+      // Wheels
+      ctx.fillStyle = '#222';
+      ctx.fillRect(vx + 2, vy + vyOff + vh - 10, 5, 6);
+      ctx.fillRect(vx + vw - 7, vy + vyOff + vh - 10, 5, 6);
+      ctx.fillRect(vx + 2, vy + vyOff + 4, 5, 6);
+      ctx.fillRect(vx + vw - 7, vy + vyOff + 4, 5, 6);
+    } else if (v.type === 'truck') {
+      // Cargo box
+      ctx.fillStyle = v.color;
+      ctx.fillRect(vx, vy + vyOff, vw, vh);
+      ctx.fillStyle = adjustColor(v.color, -40);
+      ctx.fillRect(vx + 2, vy + vyOff + 2, vw - 4, vh - 4);
+      // Cab
+      ctx.fillStyle = adjustColor(v.color, 20);
+      ctx.fillRect(vx + (v.dir > 0 ? vw - 14 : 0), vy + vyOff + 2, 14, vh - 4);
+      // Window
+      ctx.fillStyle = 'rgba(180,220,255,0.4)';
+      ctx.fillRect(vx + (v.dir > 0 ? vw - 12 : 2), vy + vyOff + 4, 8, 6);
+      // Wheels
+      ctx.fillStyle = '#222';
+      ctx.fillRect(vx + 4, vy + vyOff + vh - 6, 6, 6);
+      ctx.fillRect(vx + vw - 10, vy + vyOff + vh - 6, 6, 6);
+      ctx.fillRect(vx + 4, vy + vyOff - 2, 6, 6);
+      ctx.fillRect(vx + vw - 10, vy + vyOff - 2, 6, 6);
+    } else if (v.type === 'racecar') {
+      // Low profile
+      ctx.fillStyle = v.color;
+      ctx.fillRect(vx, vy + vyOff + 6, vw, vh - 12);
+      // Nose cone
+      ctx.beginPath();
+      if (v.dir > 0) {
+        ctx.moveTo(vx + vw, vy + vyOff + 6);
+        ctx.lineTo(vx + vw + 6, vy + vyOff + CELL / 2);
+        ctx.lineTo(vx + vw, vy + vyOff + vh - 6);
+      } else {
+        ctx.moveTo(vx, vy + vyOff + 6);
+        ctx.lineTo(vx - 6, vy + vyOff + CELL / 2);
+        ctx.lineTo(vx, vy + vyOff + vh - 6);
+      }
+      ctx.closePath();
+      ctx.fillStyle = v.color;
+      ctx.fill();
+      // Cockpit
+      ctx.fillStyle = 'rgba(180,220,255,0.3)';
+      ctx.fillRect(vx + 2, vy + vyOff + 10, vw - 4, 4);
+      // Wheels
+      ctx.fillStyle = '#222';
+      ctx.fillRect(vx + 1, vy + vyOff + vh - 6, 4, 4);
+      ctx.fillRect(vx + vw - 5, vy + vyOff + vh - 6, 4, 4);
+    } else if (v.type === 'bulldozer') {
+      ctx.fillStyle = v.color;
+      ctx.fillRect(vx + 8, vy + vyOff, vw - 8, vh);
+      // Blade
+      ctx.fillStyle = '#666';
+      ctx.fillRect(vx + (v.dir > 0 ? 0 : vw - 4), vy + vyOff, 8, vh);
+      // Cab
+      ctx.fillStyle = '#885522';
+      ctx.fillRect(vx + (v.dir > 0 ? vw - 16 : 8), vy + vyOff - 2, 12, vh + 2);
+      // Tracks
+      ctx.fillStyle = '#333';
+      ctx.fillRect(vx + 6, vy + vyOff + 2, 4, vh - 4);
+      ctx.fillRect(vx + vw - 10, vy + vyOff + 2, 4, vh - 4);
+    } else if (v.type === 'semi') {
+      // Trailer
+      ctx.fillStyle = v.color;
+      ctx.fillRect(vx, vy + vyOff, vw, vh);
+      ctx.fillStyle = adjustColor(v.color, -30);
+      ctx.fillRect(vx + 2, vy + vyOff + 2, vw - 16, vh - 4);
+      // Cab
+      ctx.fillStyle = '#224488';
+      ctx.fillRect(vx + (v.dir > 0 ? vw - 14 : 0), vy + vyOff, 14, vh);
+      ctx.fillStyle = 'rgba(180,220,255,0.4)';
+      ctx.fillRect(vx + (v.dir > 0 ? vw - 12 : 2), vy + vyOff + 4, 8, 6);
+      // Wheels
+      ctx.fillStyle = '#222';
+      for (let wi = 0; wi < 3; wi++) {
+        ctx.fillRect(vx + 6 + wi * 10, vy + vyOff + vh - 4, 6, 4);
+        ctx.fillRect(vx + 6 + wi * 10, vy + vyOff - 2, 6, 4);
+      }
+    }
+  }
+
+  // ── FROG ──
+  if (frog.alive && state !== 'death') {
+    drawFrog(frog.px, frog.py, frog.dir);
+  }
+
+  // ── PARTICLES ──
+  drawParticles();
+
+  // ── CRT SCANLINES ──
+  drawCRT();
+
+  // ── OVERLAYS ──
+  if (state === 'menu') drawMenu();
+  else if (state === 'death') drawDeathOverlay();
+  else if (state === 'lvlComplete') drawLevelComplete();
+  else if (state === 'gameOver') drawGameOver();
+}
+
+function adjustColor(hex, amt) {
+  let r = parseInt(hex.slice(1,3), 16), g = parseInt(hex.slice(3,5), 16), b = parseInt(hex.slice(5,7), 16);
+  r = Math.max(0, Math.min(255, r + amt));
+  g = Math.max(0, Math.min(255, g + amt));
+  b = Math.max(0, Math.min(255, b + amt));
+  return `#${r.toString(16).padStart(2,'0')}${g.toString(16).padStart(2,'0')}${b.toString(16).padStart(2,'0')}`;
+}
+
+function drawFrog(x, y, dir) {
+  ctx.save();
+  // Scale for grid size
+  const s = CELL / 48;
+
+  // Body
+  ctx.fillStyle = '#33cc33';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 2 * s, 14 * s, 12 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Darker belly
+  ctx.fillStyle = '#28a828';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 4 * s, 8 * s, 7 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Eyes
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(x - 6 * s, y - 10 * s, 6 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x + 6 * s, y - 10 * s, 6 * s, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Pupils (look in direction)
+  ctx.fillStyle = '#222';
+  const pd = dir === 0 ? 0 : dir === 2 ? 0 : dir === 1 ? 2 : -2;
+  ctx.beginPath();
+  ctx.arc(x - 6 * s + pd, y - 10 * s + (dir === 2 ? 2 : 0), 3 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x + 6 * s + pd, y - 10 * s + (dir === 2 ? 2 : 0), 3 * s, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Mouth
+  ctx.strokeStyle = '#228822';
+  ctx.lineWidth = 1.5 * s;
+  ctx.beginPath();
+  ctx.arc(x, y + 2 * s, 6 * s, 0.2, Math.PI - 0.2);
+  ctx.stroke();
+
+  // Legs (positioned by direction)
+  ctx.fillStyle = '#2ab82a';
+  const legOffset = dir === 0 ? -2 : dir === 2 ? 2 : 0;
+  // Front left
+  ctx.beginPath();
+  ctx.ellipse(x - 10 * s, y + 6 * s + legOffset, 5 * s, 3 * s, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+  // Front right
+  ctx.beginPath();
+  ctx.ellipse(x + 10 * s, y + 6 * s + legOffset, 5 * s, 3 * s, 0.3, 0, Math.PI * 2);
+  ctx.fill();
+  // Back left
+  ctx.beginPath();
+  ctx.ellipse(x - 10 * s, y + 12 * s - legOffset, 6 * s, 3 * s, -0.5, 0, Math.PI * 2);
+  ctx.fill();
+  // Back right
+  ctx.beginPath();
+  ctx.ellipse(x + 10 * s, y + 12 * s - legOffset, 6 * s, 3 * s, 0.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawCRT() {
+  // Scanlines
+  ctx.fillStyle = 'rgba(0,0,0,0.06)';
+  for (let y = 0; y < CH; y += 3) {
+    ctx.fillRect(0, y, CW, 1);
+  }
+  // Vignette
+  const vg = ctx.createRadialGradient(CW / 2, CH / 2, Math.min(CW, CH) * 0.2, CW / 2, CH / 2, Math.max(CW, CH) * 0.6);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, 'rgba(0,0,0,0.25)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, CW, CH);
+}
+
+function drawHUD() {
+  // Background bar
+  ctx.fillStyle = '#0a1a0a';
+  ctx.fillRect(0, 0, CW, HUD_H);
+  ctx.fillStyle = 'rgba(255,255,255,0.05)';
+  ctx.fillRect(0, HUD_H - 1, CW, 1);
+
+  ctx.font = 'bold 14px monospace';
+  ctx.textBaseline = 'middle';
+
+  // Score
+  ctx.fillStyle = '#ffe066';
+  ctx.textAlign = 'left';
+  ctx.fillText(`SCORE`, 10, 12);
+  ctx.font = 'bold 18px monospace';
+  ctx.fillStyle = '#fff';
+  ctx.fillText(`${score}`, 10, 32);
+
+  // High Score
+  ctx.font = '11px monospace';
+  ctx.fillStyle = 'rgba(255,255,255,0.3)';
+  ctx.textAlign = 'center';
+  ctx.fillText(`HI ${highScore}`, CW / 2, 12);
+
+  // Level
+  ctx.font = 'bold 14px monospace';
+  ctx.fillStyle = '#88ff88';
+  ctx.textAlign = 'right';
+  ctx.fillText(`LVL ${level}`, CW - 10, 12);
+
+  // Time
+  ctx.font = 'bold 18px monospace';
+  if (timeLeft <= 10) {
+    ctx.fillStyle = frameCount % 20 < 10 ? '#ff4444' : '#ff8888';
+  } else {
+    ctx.fillStyle = '#66ccff';
+  }
+  const mins = Math.floor(timeLeft / 60);
+  const secs = timeLeft % 60;
+  ctx.fillText(`${mins}:${secs.toString().padStart(2, '0')}`, CW - 10, 32);
+
+  // Lives (frog icons at bottom of HUD)
+  ctx.font = '16px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#44ff44';
+  let livesStr = '';
+  for (let i = 0; i < Math.max(0, lives - 1); i++) livesStr += '🐸';
+  ctx.fillText(livesStr, CW / 2 + 20, 32);
+}
+
+function drawMenu() {
+  ctx.fillStyle = 'rgba(0,0,0,0.7)';
+  ctx.fillRect(0, 0, CW, CH);
+  ctx.textAlign = 'center';
+
+  // Title
+  ctx.fillStyle = '#44ff44';
+  ctx.font = 'bold 42px monospace';
+  ctx.fillText('HOPPER', CW / 2, CH * 0.28);
+
+  ctx.fillStyle = '#88ff88';
+  ctx.font = 'bold 28px monospace';
+  ctx.fillText('AT LARGE', CW / 2, CH * 0.36);
+
+  // Subtitle
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  ctx.font = '14px monospace';
+  ctx.fillText('A Frogger Faithful Homage', CW / 2, CH * 0.44);
+
+  // Big frog
+  ctx.font = '56px monospace';
+  ctx.fillText('🐸', CW / 2, CH * 0.56);
+
+  // Instructions
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.font = '16px monospace';
+  ctx.fillText('Hop across traffic and ride the river', CW / 2, CH * 0.66);
+  ctx.fillText('to reach all 5 home nests!', CW / 2, CH * 0.71);
+
+  // Controls
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.font = '13px monospace';
+  ctx.fillText('↑ ↓ ← → or WASD · Tap arrows on mobile', CW / 2, CH * 0.80);
+
+  // Start prompt (flashing)
+  ctx.fillStyle = frameCount % 40 < 20 ? '#ffe066' : 'rgba(255,224,102,0.3)';
+  ctx.font = 'bold 22px monospace';
+  const label = isTouch ? 'TAP TO START' : 'PRESS SPACE TO START';
+  ctx.fillText(label, CW / 2, CH * 0.90);
+
+  // Stats
+  if (highScore > 0) {
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.font = '12px monospace';
+    ctx.fillText(`Best: ${highScore}`, CW / 2, CH * 0.96);
+  }
+}
+
+function drawDeathOverlay() {
+  // Brief death text
+  if (deathTimer > 20) {
+    ctx.fillStyle = 'rgba(255,0,0,0.3)';
+    ctx.font = `bold ${32 + Math.random() * 6}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ff4444';
+    ctx.fillText(deathType === 'splat' ? 'SPLAT!' : 'SPLASH!', CW / 2, CH * 0.5 - 20 + Math.random() * 6);
+  }
+}
+
+function drawLevelComplete() {
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(0, 0, CW, CH);
+  ctx.textAlign = 'center';
+
+  ctx.fillStyle = '#44ff44';
+  ctx.font = 'bold 36px monospace';
+  ctx.fillText('LEVEL COMPLETE!', CW / 2, CH * 0.4);
+
+  ctx.fillStyle = '#ffe066';
+  ctx.font = 'bold 22px monospace';
+  ctx.fillText('+500 BONUS!', CW / 2, CH * 0.50);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.font = '16px monospace';
+  ctx.fillText(`Score: ${score}`, CW / 2, CH * 0.60);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  ctx.font = '14px monospace';
+  ctx.fillText(`Advancing to Level ${level + 1}...`, CW / 2, CH * 0.70);
+}
+
+function drawGameOver() {
+  ctx.fillStyle = 'rgba(0,0,0,0.75)';
+  ctx.fillRect(0, 0, CW, CH);
+  ctx.textAlign = 'center';
+
+  ctx.fillStyle = '#ff4444';
+  ctx.font = 'bold 40px monospace';
+  ctx.fillText('GAME OVER', CW / 2, CH * 0.32);
+
+  ctx.fillStyle = '#ffe066';
+  ctx.font = 'bold 28px monospace';
+  ctx.fillText(`${score}`, CW / 2, CH * 0.42);
+
+  // Medal
+  let medal = '', medalColor = '';
+  if (score >= 5000) { medal = '🏆'; medalColor = '#ffd700'; }
+  else if (score >= 3000) { medal = '🥇'; medalColor = '#ffd700'; }
+  else if (score >= 1500) { medal = '🥈'; medalColor = '#c0c0c0'; }
+  else if (score >= 500) { medal = '🥉'; medalColor = '#cd7f32'; }
+  else { medal = '🐸'; medalColor = '#44ff44'; }
+  ctx.font = '48px monospace';
+  ctx.fillText(medal, CW / 2, CH * 0.54);
+
+  // High score
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  ctx.font = '14px monospace';
+  ctx.fillText(`High Score: ${highScore}`, CW / 2, CH * 0.61);
+
+  if (score >= highScore && score > 0) {
+    ctx.fillStyle = '#ffe066';
+    ctx.font = 'bold 16px monospace';
+    ctx.fillText('NEW HIGH SCORE!', CW / 2, CH * 0.66);
+  }
+
+  ctx.fillStyle = frameCount % 40 < 20 ? '#88ff88' : 'rgba(136,255,136,0.3)';
+  ctx.font = 'bold 18px monospace';
+  ctx.fillText(isTouch ? 'TAP TO PLAY AGAIN' : 'PRESS SPACE TO PLAY AGAIN', CW / 2, CH * 0.78);
+}
+
+// ── INPUT (handled centrally, but start/restart via space/tap) ──
+function handleStartRestart() {
+  initAudio();
+  if (state === 'menu' || state === 'gameOver') {
+    score = 0;
+    lives = FROG_LIVES;
+    highScore = parseInt(localStorage.getItem('hopperHigh') || '0');
+    initLevel(1);
+    state = 'playing';
+  }
+}
+
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (state === 'menu' || state === 'gameOver') handleStartRestart();
+  }
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','W','a','A','s','S','d','D'].includes(e.key) || e.key.startsWith('Arrow')) {
+    if (state === 'playing' && frog.alive) {
+      const dirMap = { 'ArrowUp':'up','w':'up','W':'up','ArrowDown':'down','s':'down','S':'down',
+        'ArrowLeft':'left','a':'left','A':'left','ArrowRight':'right','d':'right','D':'right' };
+      const dir = dirMap[e.key];
+      if (dir) handleHop(dir);
+    }
+  }
+});
+
+// Canvas click for start/restart
+canvas.addEventListener('click', (e) => {
+  if (state === 'menu' || state === 'gameOver') handleStartRestart();
+});
+
+// ── GAME LOOP ──
+let lastTime = 0, accumulator = 0, loopRunning = false;
+
+function gameLoop(timestamp) {
+  if (!loopRunning) {
+    lastTime = timestamp;
+    loopRunning = true;
+  }
+  const dt = Math.min(timestamp - lastTime, 50);
+  lastTime = timestamp;
+
+  if (state === 'playing' || state === 'death' || state === 'lvlComplete') {
+    accumulator += dt;
+    while (accumulator >= TICK_MS) {
+      update();
+      accumulator -= TICK_MS;
+    }
+  }
+
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+// ── INIT ──
+resize();
+highScore = parseInt(localStorage.getItem('hopperHigh') || '0');
+score = 0;
+lives = FROG_LIVES;
+initLevel(1);
+state = 'menu';
+
+// Start loop
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
